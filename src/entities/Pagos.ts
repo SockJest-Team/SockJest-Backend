@@ -44,6 +44,29 @@ export class Pagos {
   })
   referenciaPasarela: string | null;
 
+  // --- Pasarela usada (Simulada por defecto, Stripe cuando está configurada) ---
+  @Column('character varying', {
+    name: 'pasarela',
+    length: 20,
+    default: () => "'Simulada'",
+  })
+  pasarela: 'Simulada' | 'Stripe';
+
+  @Column('character varying', {
+    name: 'stripe_intent_id',
+    nullable: true,
+    length: 100,
+  })
+  stripeIntentId: string | null;
+
+  /** 'test' | 'live' — depende de la key configurada en el backend. */
+  @Column('character varying', {
+    name: 'modo_pasarela',
+    nullable: true,
+    length: 10,
+  })
+  modoPasarela: string | null;
+
   @ManyToOne(() => Usuarios, (usuarios) => usuarios.pagos)
   @JoinColumn([{ name: 'id_comprador', referencedColumnName: 'idUsuario' }])
   idComprador: Relation<Usuarios>;

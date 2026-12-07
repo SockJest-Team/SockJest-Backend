@@ -21,6 +21,7 @@ import { UserRolesService } from '../../common/user-roles.service';
 import { apiError } from '../../common/utils/api-error';
 import { ErrorCodes } from '../../common/constants/error-codes';
 import { limpiarIp } from '../../common/utils/ip.util';
+import { EmailService } from '../email/email.service';
 
 @Injectable()
 export class AuthService {
@@ -36,6 +37,7 @@ export class AuthService {
     @InjectRepository(Sesiones)
     private readonly sesionesRepo: Repository<Sesiones>,
     private readonly userRolesService: UserRolesService,
+    private readonly emailService: EmailService,
   ) {}
 
   async register(dto: RegisterDto) {
@@ -212,8 +214,113 @@ export class AuthService {
     };
   }
 
-  async logout(userId: string, accessToken?: string): Promise<void> {
-    await this.sesionesRepo.update(
+  // ------------------------------------------------------------------
+  // Recuperación de contraseña con OTP (código de 6 dígitos por correo).
+  //
+  // El código lo genera y verifica Supabase; nosotros solo lo enviamos
+  // por correo con nuestra propia plantilla. La respuesta es idéntica
+  // exista o no la cuenta (no revelamos correos registrados).
+  // ------------------------------------------------------------------
+  async solicitarRecuperacion(correo: string) {
+    const respuestaGenerica = {
+      mensaje:
+        'Si el correo está registrado, recibirás un código de recuperación.',
+    };
+
+    try {
+      const usuario = await this.usuariosRepo.findOneBy({ correo });
+      if (!usuario || usuario.estado !== 'Activo') {
+        return respuestaGenerica;
+      }
+
+      const { data, error } = await this.supabase.auth.admin.generateLink({
+        type: 'recovery',
+        email: correo,
+      });
+
+      if (error || !data?.properties?.email_otp) {
+        // No revelamos nada al cliente: se registra y se responde igual.
+        this.logger.error(
+          'generateLink(recovery) falló:',
+          error?.message ?? 'sin OTP',
+        );
+        return respuestaGenerica;
+      }
+
+      await this.emailService.correoCodigoRecuperacion(
+        { email: usuario.correo, nombre: usuario.nombreCompleto },
+        { codigo: data.properties.email_otp },
+      );
+
+      this.logger.log(`Código de recuperación enviado a ${correo}`);
+    } catch (e) {
+      // Nunca revelamos si el correo existe; los errores solo se registran.
+      this.logger.warn(
+        `Recuperación para ${correo} no completada: ${
+          e instanceof Error ? e.message : String(e)
+        }`,
+      );
+    }
+
+    return respuestaGenerica;
+  }
+
+  /**
+   * Primer login social (Google): la cuenta ya existe en Supabase Auth
+   * (la creó el redirect OAuth), pero puede faltarle la fila en la tabla
+   * `usuarios` y su rol. Este endpoint la crea con rol Comprador usando
+   * los datos AUTORITATIVOS de Supabase (no lo que envíe el cliente).
+   */
+  async sincronizarOauth(userId: string) {
+    const { data, error } = await this.supabase.auth.admin.getUserById(userId);
+    if (error || !data?.user?.email) {
+      throw apiError(
+        HttpStatus.UNAUTHORIZED,
+        ErrorCodes.CREDENCIALES_INVALIDAS,
+        'No pudimos verificar tu cuenta de Google. Intenta de nuevo.',
+      );
+    }
+
+    const existente = await this.usuariosRepo.findOneBy({ idUsuario: userId });
+    if (!existente) {
+      const metadatos = data.user.user_metadata ?? {};
+      const nombre =
+        metadatos.full_name ??
+        metadatos.name ??
+        data.user.email.split('@')[0] ??
+        'Usuario LiveBid';
+
+      const nuevo = this.usuariosRepo.create({
+        idUsuario: userId,
+        nombreCompleto: String(nombre),
+        correo: data.user.email,
+        telefono: metadatos.phone ? String(metadatos.phone) : null,
+        estado: 'Activo',
+      });
+      await this.usuariosRepo.save(nuevo);
+
+      const rol = await this.rolesRepo.findOneBy({ nombreRol: 'Comprador' });
+      if (rol) {
+        await this.usuarioRolesRepo.save(
+          this.usuarioRolesRepo.create({
+            idUsuario: userId,
+            idRol: rol.idRol,
+          }),
+        );
+      }
+      this.logger.log(`Perfil creado para login social: ${data.user.email}`);
+    } else if (existente.estado !== 'Activo') {
+      throw apiError(
+        HttpStatus.FORBIDDEN,
+        'CUENTA_BLOQUEADA',
+        'Tu cuenta está bloqueada o inactiva. Contacta al administrador.',
+      );
+    }
+
+    return this.quienSoy(userId);
+  }
+
+  async logout(userId: string, accessToken?: string): Promise<void> {    await this.sesionesRepo.update(
       { idUsuario: userId, activa: true },
       { activa: false },
     );

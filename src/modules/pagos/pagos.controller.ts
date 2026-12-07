@@ -16,6 +16,15 @@ import { AuthenticatedRequest } from '../../common/interfaces/authenticated-requ
 export class PagosController {
   constructor(private readonly pagosService: PagosService) {}
 
+  /**
+   * Configuración pública de pasarelas (antes que @Get(':id') para que
+   * "config" no se interprete como un id de pago).
+   */
+  @Get('config')
+  configPasarela() {
+    return this.pagosService.configPasarela();
+  }
+
   @UseGuards(JwtAuthGuard)
   @Get('mios')
   findMisPagos(@Req() req: AuthenticatedRequest) {
@@ -36,5 +45,25 @@ export class PagosController {
     @Req() req: AuthenticatedRequest,
   ) {
     return this.pagosService.procesarPago(id, req.user.userId, dto);
+  }
+
+  /** Crea (o reutiliza) el PaymentIntent de Stripe para este pago. */
+  @UseGuards(JwtAuthGuard)
+  @Post(':id/stripe/intento')
+  crearIntentoStripe(
+    @Param('id') id: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.pagosService.crearIntentoStripe(id, req.user.userId);
+  }
+
+  /** Verifica en Stripe el estado real del pago y lo cierra si succeeded. */
+  @UseGuards(JwtAuthGuard)
+  @Post(':id/stripe/verificar')
+  verificarPagoStripe(
+    @Param('id') id: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.pagosService.verificarPagoStripe(id, req.user.userId);
   }
 }

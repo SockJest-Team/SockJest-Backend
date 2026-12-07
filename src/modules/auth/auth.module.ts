@@ -6,6 +6,7 @@ import { Usuarios } from '../../entities/Usuarios';
 import { Roles } from '../../entities/Roles';
 import { UsuarioRoles } from '../../entities/UsuarioRoles';
 import { CommonModule } from '../../common/common.module';
+import { EmailModule } from '../email/email.module';
 import { Sesiones } from '../../entities/Sesiones';
 import { PassportModule } from '@nestjs/passport';
 import { JwtStrategy } from './jwt.strategy';
@@ -14,6 +15,7 @@ import { JwtStrategy } from './jwt.strategy';
   imports: [
     TypeOrmModule.forFeature([Usuarios, Roles, UsuarioRoles, Sesiones]),
     CommonModule,
+    EmailModule,
     PassportModule,
   ],
   controllers: [AuthController],

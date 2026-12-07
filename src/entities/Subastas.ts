@@ -18,6 +18,7 @@ import { Usuarios } from './Usuarios';
 import { Categorias } from './Categorias';
 import { Relation } from 'typeorm';
 import { SubastaImagenes } from './SubastaImagenes';
+import { SubastaZonasEnvio } from './SubastaZonasEnvio';
 
 @Index('idx_subastas_estado_categoria', ['estado', 'idCategoria'], {})
 @Index('idx_subastas_fecha_inicio', ['fechaInicio'], {})
@@ -38,6 +39,59 @@ export class Subastas {
 
   @Column('text', { name: 'politica_envio' })
   politicaEnvio: string;
+
+  // --- Ubicación de envío (LocationPicker del frontend) ---
+  @Column('character varying', { name: 'pais', length: 100, nullable: true })
+  pais: string | null;
+
+  @Column('character varying', { name: 'region', length: 150, nullable: true })
+  region: string | null;
+
+  @Column('character varying', { name: 'ciudad', length: 150, nullable: true })
+  ciudad: string | null;
+
+  @Column('character varying', {
+    name: 'direccion',
+    length: 300,
+    nullable: true,
+  })
+  direccion: string | null;
+
+  @Column('double precision', { name: 'latitud', nullable: true })
+  latitud: number | null;
+
+  @Column('double precision', { name: 'longitud', nullable: true })
+  longitud: number | null;
+
+  @Column('numeric', {
+    name: 'radio_cobertura_km',
+    precision: 7,
+    scale: 2,
+    nullable: true,
+  })
+  radioCoberturaKm: number | null;
+  // --- Fin ubicación de envío (legado del LocationPicker) ---
+
+  // --- Alcance de envío (selector de tres modos del frontend) ---
+  /** Internacional | NacionalTodo | NacionalRegiones */
+  @Column('character varying', {
+    name: 'alcance_envio',
+    length: 20,
+    default: () => "'Internacional'",
+  })
+  alcanceEnvio: 'Internacional' | 'NacionalTodo' | 'NacionalRegiones';
+
+  /** País al que se puede enviar (obligatorio en modos nacionales). */
+  @Column('character varying', {
+    name: 'pais_envio',
+    length: 100,
+    nullable: true,
+  })
+  paisEnvio: string | null;
+
+  @OneToMany(() => SubastaZonasEnvio, (zona) => zona.idSubasta2)
+  zonasEnvio: Relation<SubastaZonasEnvio[]>;
+  // --- Fin alcance de envío ---
 
   @Column('numeric', { name: 'precio_base', precision: 12, scale: 2 })
   precioBase: string;

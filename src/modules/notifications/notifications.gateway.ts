@@ -20,7 +20,8 @@ export interface EventoNotificacion {
     | 'RENOVACION'
     | 'PAGO_CONFIRMADO'
     | 'RESERVA'
-    | 'ACCESO';
+    | 'ACCESO'
+    | 'ENVIO_DEFINIDO';
   titulo: string;
   mensaje: string;
   idSubasta?: string;

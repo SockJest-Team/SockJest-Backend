@@ -19,6 +19,7 @@ import { SubastasService } from './subastas.service';
 import { ImagenesService } from './imagenes.service';
 import { CreateSubastaDto } from './dto/create-subasta.dto';
 import { UpdateSubastaDto } from './dto/update-subasta.dto';
+import { CrearEnvioDto } from './dto/crear-envio.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { OptionalJwtAuthGuard } from '../../common/guards/optional-jwt.auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
@@ -110,6 +111,24 @@ export class SubastasController {
     @Req() req: AuthenticatedRequest,
   ) {
     return this.subastasService.cancelarInscripcion(id, req.user.userId);
+  }
+
+  /** El ganador define dónde recibir el lote (validado contra el alcance). */
+  @UseGuards(JwtAuthGuard)
+  @Post(':id/envio')
+  definirEnvio(
+    @Param('id') id: string,
+    @Body() dto: CrearEnvioDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.subastasService.definirEnvio(id, dto, req.user.userId);
+  }
+
+  /** Consulta el envío definido (solo ganador y subastador del lote). */
+  @UseGuards(JwtAuthGuard)
+  @Get(':id/envio')
+  obtenerEnvio(@Param('id') id: string, @Req() req: AuthenticatedRequest) {
+    return this.subastasService.obtenerEnvio(id, req.user.userId);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)

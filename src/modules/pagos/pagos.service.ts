@@ -11,9 +11,13 @@ import {
   PasarelaSimuladaAdapter,
   PasarelaPagoAdapter,
 } from './pasarela-simulada.adapter';
+import { PasarelaStripeAdapter } from './pasarela-stripe.adapter';
 import { ProcesarPagoDto } from './dto/procesar-pago.dto';
 import { apiError } from '../../common/utils/api-error';
 import { ErrorCodes } from '../../common/constants/error-codes';
+
+/** Moneda de la plataforma (COP es "zero-decimal" en Stripe: pesos enteros). */
+const MONEDA = 'cop';
 
 @Injectable()
 export class PagosService {
@@ -26,9 +30,24 @@ export class PagosService {
     @InjectRepository(Usuarios)
     private readonly usuariosRepo: Repository<Usuarios>,
     private readonly pasarela: PasarelaSimuladaAdapter,
+    private readonly pasarelaStripe: PasarelaStripeAdapter,
     private readonly notificationsGateway: NotificationsGateway,
     private readonly emailService: EmailService,
   ) {}
+
+  /** Configuración pública de pasarelas (para que el front sepa qué mostrar). */
+  configPasarela() {
+    const stripeActiva = this.pasarelaStripe.configurada;
+    return {
+      simulada: true,
+      stripe: stripeActiva,
+      modo: stripeActiva ? this.pasarelaStripe.modo : null,
+      publishableKey: stripeActiva
+        ? (this.pasarelaStripe.publishableKey ?? null)
+        : null,
+      moneda: MONEDA,
+    };
+  }
 
   async findMisPagos(userId: string) {
     const pagos = await this.pagosRepo.find({
@@ -51,6 +70,14 @@ export class PagosService {
     const pago = await this.pagoConRelaciones(idPago);
 
     this.asegurarDueno(pago, userId);
+
+    if (pago.pasarela === 'Stripe') {
+      throw apiError(
+        HttpStatus.CONFLICT,
+        ErrorCodes.PASARELA_INVALIDA,
+        'Este pago se gestiona con la pasarela Stripe: usa el formulario de Stripe.',
+      );
+    }
 
     if (pago.estado === 'Pagado') {
       throw apiError(
@@ -101,6 +128,134 @@ export class PagosService {
     return {
       ...pagoMapeado,
       metodo: resultado.metodo,
+      mensaje: '¡Pago confirmado! El subastador ha sido notificado.',
+    };
+  }
+
+  // ------------------------------------------------------------------
+  // Stripe: crear el PaymentIntent y confirmar el resultado.
+  // La tarjeta JAMÁS toca nuestros servidores: va directa a Stripe
+  // (Elementos de pago) y nosotros solo verificamos el intent con la
+  // llave secreta del backend.
+  // ------------------------------------------------------------------
+
+  async crearIntentoStripe(idPago: string, userId: string) {
+    const pago = await this.pagoConRelaciones(idPago);
+    this.asegurarDueno(pago, userId);
+
+    if (pago.estado === 'Pagado') {
+      throw apiError(
+        HttpStatus.CONFLICT,
+        ErrorCodes.PAGO_YA_PROCESADO,
+        'Este pago ya fue procesado exitosamente.',
+      );
+    }
+    if (pago.estado !== 'Pendiente' || pago.fechaLimite < new Date()) {
+      throw apiError(
+        HttpStatus.CONFLICT,
+        ErrorCodes.PAGO_VENCIDO,
+        'El plazo de este pago ya expiró.',
+      );
+    }
+
+    // Reutilizar el intent si ya existe y sigue activo.
+    const stripe = this.pasarelaStripe.obtenerCliente();
+    const modo = this.pasarelaStripe.modo;
+
+    if (pago.stripeIntentId && pago.modoPasarela === modo) {
+      try {
+        const existente = await stripe.paymentIntents.retrieve(
+          pago.stripeIntentId,
+        );
+        if (existente.status !== 'succeeded') {
+          return {
+            clientSecret: existente.client_secret,
+            publishableKey: this.pasarelaStripe.publishableKey,
+            modo,
+            monto: pago.monto,
+            moneda: MONEDA,
+          };
+        }
+      } catch {
+        // Intent inexistente o revocado: se crea uno nuevo abajo.
+      }
+    }
+
+    const montoPesos = Math.round(parseFloat(pago.monto));
+    const intent = await stripe.paymentIntents.create({
+      amount: montoPesos,
+      currency: MONEDA,
+      automatic_payment_methods: { enabled: true },
+      metadata: {
+        idPago: pago.idPago,
+        idSubasta: pago.idSubasta,
+        titulo: pago.idSubasta2?.titulo?.slice(0, 120) ?? 'Lote LiveBid',
+      },
+    });
+
+    pago.pasarela = 'Stripe';
+    pago.stripeIntentId = intent.id;
+    pago.modoPasarela = modo;
+    await this.pagosRepo.save(pago);
+
+    this.logger.log(
+      `PaymentIntent ${intent.id} creado (${modo}) para pago ${idPago}: $${montoPesos} ${MONEDA.toUpperCase()}`,
+    );
+
+    return {
+      clientSecret: intent.client_secret,
+      publishableKey: this.pasarelaStripe.publishableKey,
+      modo,
+      monto: pago.monto,
+      moneda: MONEDA,
+    };
+  }
+
+  /** Confirma en Stripe el estado real del intent y cierra el pago. */
+  async verificarPagoStripe(idPago: string, userId: string) {
+    const pago = await this.pagoConRelaciones(idPago);
+    this.asegurarDueno(pago, userId);
+
+    if (pago.estado === 'Pagado') {
+      return { pagado: true, ...this.mapearPago(pago) };
+    }
+
+    if (pago.pasarela !== 'Stripe' || !pago.stripeIntentId) {
+      throw apiError(
+        HttpStatus.CONFLICT,
+        ErrorCodes.PASARELA_INVALIDA,
+        'Este pago no tiene un intento de Stripe activo.',
+      );
+    }
+
+    const stripe = this.pasarelaStripe.obtenerCliente();
+    const intent = await stripe.paymentIntents.retrieve(pago.stripeIntentId);
+
+    if (intent.status !== 'succeeded') {
+      return {
+        pagado: false,
+        estadoStripe: intent.status,
+        mensaje:
+          intent.status === 'requires_payment_method'
+            ? 'El pago no se completó. Verifica los datos de la tarjeta.'
+            : `El pago está en estado "${intent.status}".`,
+      };
+    }
+
+    pago.estado = 'Pagado';
+    pago.fechaPago = new Date();
+    pago.referenciaPasarela = intent.id;
+    await this.pagosRepo.save(pago);
+
+    const pagoMapeado = this.mapearPago(pago);
+    await this.notificarPagoExitoso(pago);
+    this.logger.log(
+      `Pago ${idPago} confirmado vía Stripe (${pago.modoPasarela}): ${intent.id}`,
+    );
+
+    return {
+      pagado: true,
+      ...pagoMapeado,
       mensaje: '¡Pago confirmado! El subastador ha sido notificado.',
     };
   }
@@ -214,6 +369,8 @@ export class PagosService {
       fechaPago: p.fechaPago,
       referenciaPasarela: p.referenciaPasarela,
       politicaEnvio: p.idSubasta2?.politicaEnvio ?? '',
+      pasarela: p.pasarela ?? 'Simulada',
+      modoPasarela: p.modoPasarela ?? null,
     };
   }
 }

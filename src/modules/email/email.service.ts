@@ -113,6 +113,25 @@ export class EmailService {
     );
   }
 
+  /** Código OTP (6 dígitos) para restablecer la contraseña. */
+  async correoCodigoRecuperacion(
+    destinatario: Destinatario,
+    datos: { codigo: string },
+  ): Promise<void> {
+    await this.enviar(
+      destinatario,
+      'Tu código para restablecer la contraseña — LiveBid',
+      this.plantilla(
+        'Recuperar contraseña',
+        `<p style="font-size:15px;line-height:1.7;">Hola <b>${destinatario.nombre}</b>, usa este código de un solo uso para restablecer tu contraseña:</p>
+         <div style="text-align:center;margin:28px 0;">
+           <span style="display:inline-block;background:#F9F8F6;border:1px solid #e7e5e4;font-family:monospace;font-size:32px;letter-spacing:0.35em;padding:18px 24px;color:#1c1917;">${datos.codigo}</span>
+         </div>
+         <p style="font-size:14px;line-height:1.7;color:#78716c;">El código expira en <b>10 minutos</b> y puede usarse una sola vez. Si no pediste este cambio, ignora este correo: tu contraseña seguirá igual.</p>`,
+      ),
+    );
+  }
+
   async correoVentaSubastador(
     subastador: Destinatario,
     subasta: { titulo: string; monto: string; comision: number; neto: number },

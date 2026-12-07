@@ -8,6 +8,7 @@ import { EmailModule } from '../email/email.module';
 import { PagosController } from './pagos.controller';
 import { PagosService } from './pagos.service';
 import { PasarelaSimuladaAdapter } from './pasarela-simulada.adapter';
+import { PasarelaStripeAdapter } from './pasarela-stripe.adapter';
 
 @Module({
   imports: [
@@ -16,7 +17,7 @@ import { PasarelaSimuladaAdapter } from './pasarela-simulada.adapter';
     EmailModule,
   ],
   controllers: [PagosController],
-  providers: [PagosService, PasarelaSimuladaAdapter],
+  providers: [PagosService, PasarelaSimuladaAdapter, PasarelaStripeAdapter],
   exports: [PagosService],
 })
 export class PagosModule {}
