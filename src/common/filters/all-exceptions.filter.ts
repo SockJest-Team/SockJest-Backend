@@ -18,6 +18,38 @@ interface CuerpoErrorNormalizado {
 
 const MENSAJE_5XX = 'Algo salió inesperado. Intenta de nuevo en unos momentos.';
 
+
+const TRADUCCIONES_4XX: Array<{ patron: RegExp; code: string; mensaje: string }> = [
+  {
+    patron: /throttler|too many requests/i,
+    code: 'DEMASIADAS_SOLICITUDES',
+    mensaje:
+      'Estás haciendo muchas acciones seguidas. Espera un momento e inténtalo otra vez.',
+  },
+  {
+    patron: /unexpected token|invalid json|entity too large|payload too large/i,
+    code: 'DATOS_INVALIDOS',
+    mensaje:
+      'Los datos enviados no tienen el formato esperado. Refresca la página e inténtalo de nuevo.',
+  },
+  {
+    patron: /file too large/i,
+    code: 'DATOS_INVALIDOS',
+    mensaje: 'El archivo es demasiado grande (máximo 5 MB).',
+  },
+  {
+    patron: /cannot (get|post|put|patch|delete)/i,
+    code: 'HTTP_404',
+    mensaje: 'No encontramos la sección que buscabas.',
+  },
+
+  {
+    patron: /(exception|econnrefused|etimed out|getaddrinfo|sql|undefined is not)/i,
+    code: 'HTTP_400',
+    mensaje: 'No pudimos procesar tu solicitud. Refresca e inténtalo de nuevo.',
+  },
+];
+
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
   private readonly logger = new Logger(AllExceptionsFilter.name);
@@ -59,10 +91,27 @@ export class AllExceptionsFilter implements ExceptionFilter {
         message = exception.message;
       }
 
+      if (status >= 500) {
+        return {
+          statusCode: status,
+          code: ErrorCodes.ERROR_INESPERADO,
+          message: MENSAJE_5XX,
+        };
+      }
+
+
+      if (status < 500) {
+        for (const t of TRADUCCIONES_4XX) {
+          if (t.patron.test(message)) {
+            return { statusCode: status, code: t.code, message: t.mensaje };
+          }
+        }
+      }
+
       return {
         statusCode: status,
-        code: status >= 500 ? ErrorCodes.ERROR_INESPERADO : `HTTP_${status}`,
-        message: status >= 500 ? MENSAJE_5XX : message,
+        code: `HTTP_${status}`,
+        message,
       };
     }
 

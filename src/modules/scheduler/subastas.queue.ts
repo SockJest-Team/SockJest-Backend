@@ -93,7 +93,7 @@ export class SubastasQueue implements OnModuleInit, OnModuleDestroy {
         { jobId: `tick-${Date.now()}` },
       );
     } catch {
-      // Redis momentáneamente caído: el próximo intervalo reintenta
+
     }
   }
 

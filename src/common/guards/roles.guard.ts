@@ -23,10 +23,10 @@ export class RolesGuard implements CanActivate {
       ROLES_KEY,
       context.getHandler(),
     );
-    if (!requiredRoles) return true; // ruta sin restricción de rol
+    if (!requiredRoles) return true;
 
     const request = context.switchToHttp().getRequest();
-    const user = request.user; // viene del JwtAuthGuard (userId, email)
+    const user = request.user;
 
     const rolesDelUsuario = await this.userRolesService.getRolesByUsuario(
       user.userId,

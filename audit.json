@@ -1,0 +1,70 @@
+﻿{
+  "auditReportVersion": 2,
+  "vulnerabilities": {
+    "node-fetch": {
+      "name": "node-fetch",
+      "severity": "high",
+      "isDirect": false,
+      "via": [
+        {
+          "source": 1095073,
+          "name": "node-fetch",
+          "dependency": "node-fetch",
+          "title": "node-fetch forwards secure headers to untrusted sites",
+          "url": "https://github.com/advisories/GHSA-r683-j2x4-v87g",
+          "severity": "high",
+          "cwe": [
+            "CWE-173",
+            "CWE-200",
+            "CWE-601"
+          ],
+          "cvss": {
+            "score": 8.8,
+            "vectorString": "CVSS:3.0/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"
+          },
+          "range": "<2.6.7"
+        }
+      ],
+      "effects": [
+        "sightengine"
+      ],
+      "range": "<2.6.7",
+      "nodes": [
+        "node_modules/sightengine/node_modules/node-fetch"
+      ],
+      "fixAvailable": false
+    },
+    "sightengine": {
+      "name": "sightengine",
+      "severity": "high",
+      "isDirect": true,
+      "via": [
+        "node-fetch"
+      ],
+      "effects": [],
+      "range": "*",
+      "nodes": [
+        "node_modules/sightengine"
+      ],
+      "fixAvailable": false
+    }
+  },
+  "metadata": {
+    "vulnerabilities": {
+      "info": 0,
+      "low": 0,
+      "moderate": 0,
+      "high": 2,
+      "critical": 0,
+      "total": 2
+    },
+    "dependencies": {
+      "prod": 314,
+      "dev": 654,
+      "optional": 101,
+      "peer": 0,
+      "peerOptional": 0,
+      "total": 1015
+    }
+  }
+}

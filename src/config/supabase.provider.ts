@@ -19,3 +19,20 @@ export const SupabaseProvider = {
   },
   inject: [ConfigService],
 };
+
+export const SupabaseStorageProvider = {
+  provide: 'SUPABASE_STORAGE_CLIENT',
+  useFactory: (config: ConfigService) => {
+    const url = config.getOrThrow<string>('SUPABASE_URL');
+    const key = config.getOrThrow<string>('SUPABASE_SERVICE_ROLE_KEY');
+    return createClient(url, key);
+  },
+  inject: [ConfigService],
+};
+
+export function clienteEfimero(
+  url: string,
+  serviceKey: string,
+): ReturnType<typeof createClient> {
+  return createClient(url, serviceKey);
+}

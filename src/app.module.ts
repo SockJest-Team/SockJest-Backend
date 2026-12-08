@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { APP_GUARD } from '@nestjs/core';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { EmailModule } from './modules/email/email.module';
 import { CategoriasModule } from './modules/categorias/categorias.module';
 import { RolesModule } from './modules/roles/roles.module';
@@ -30,6 +32,8 @@ import { ApelacionesModule } from './modules/apelaciones/apelaciones.module';
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
+
+    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 100 }]),
     RedisModule,
     EmailModule,
     TypeOrmModule.forRootAsync({
@@ -82,5 +86,6 @@ import { ApelacionesModule } from './modules/apelaciones/apelaciones.module';
     ReportesModule,
     ApelacionesModule,
   ],
+  providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
 export class AppModule {}

@@ -10,16 +10,6 @@ import {
 import { Subastas } from './Subastas';
 import { Usuarios } from './Usuarios';
 
-/**
- * Dirección de entrega definida por el GANADOR de una subasta.
- *
- * Es única por subasta y el backend valida que respete el alcance de envío
- * elegido por el subastador al publicar:
- *  - Internacional    → cualquier país.
- *  - NacionalTodo     → el país debe coincidir con `subastas.pais_envio`.
- *  - NacionalRegiones → además, la región (o el municipio) debe estar en la
- *    lista de zonas permitidas de la subasta.
- */
 @Index('envios_pedidos_pkey', ['idEnvio'], { unique: true })
 @Index('envios_pedidos_id_subasta_key', ['idSubasta'], { unique: true })
 @Index('idx_envios_comprador', ['idComprador'], {})

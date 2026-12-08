@@ -19,12 +19,6 @@ import {
 } from 'class-validator';
 import { MAX_IMAGENES_POR_SUBASTA } from '../constants/subasta.constants';
 
-/**
- * Zona de envío específica: una región (departamento/estado) o un municipio.
- * - tipo 'Region'  → codigo = código de la región (p. ej. "ANT").
- * - tipo 'Ciudad'  → codigo = "REGION:Ciudad" (p. ej. "ANT:Medellín").
- * El nombre es la etiqueta visible para el usuario.
- */
 export class ZonaEnvioDto {
   @IsIn(['Region', 'Ciudad'])
   readonly tipo!: 'Region' | 'Ciudad';
@@ -54,23 +48,15 @@ export class ZonaEnvioDto {
   readonly lng?: number;
 }
 
-/**
- * Alcance del envío de la subasta — tres modos:
- *  - Internacional    : se puede recibir en cualquier país (sin más datos).
- *  - NacionalTodo     : solo en `pais` (todo su territorio).
- *  - NacionalRegiones : solo en `pais` y en las `zonas` listadas.
- */
 export class AlcanceEnvioDto {
   @IsIn(['Internacional', 'NacionalTodo', 'NacionalRegiones'])
   readonly alcance!: 'Internacional' | 'NacionalTodo' | 'NacionalRegiones';
 
-  /** Obligatorio en los modos nacionales. */
   @IsOptional()
   @IsString()
   @Length(2, 100)
   readonly pais?: string;
 
-  /** Obligatorio (≥1) cuando alcance = NacionalRegiones. */
   @IsOptional()
   @IsArray()
   @ArrayMinSize(1)

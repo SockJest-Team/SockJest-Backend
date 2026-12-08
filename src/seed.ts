@@ -1,4 +1,3 @@
-// src/seed.ts
 import 'dotenv/config';
 import { DataSource } from 'typeorm';
 import { Usuarios } from './entities/Usuarios';
@@ -28,13 +27,13 @@ async function runSeed() {
   const catRepo = AppDataSource.getRepository(Categorias);
   const subRepo = AppDataSource.getRepository(Subastas);
 
-  // 1. Roles
+
   const adminRole = roleRepo.create({ nombreRol: 'Admin' });
   const subRole = roleRepo.create({ nombreRol: 'Subastador' });
   const compRole = roleRepo.create({ nombreRol: 'Comprador' });
   await roleRepo.save([adminRole, subRole, compRole]);
 
-  // 2. Usuarios
+
   const admin = userRepo.create({
     idUsuario: '11111111-1111-1111-1111-111111111111',
     nombreCompleto: 'Admin Master',
@@ -55,7 +54,7 @@ async function runSeed() {
   });
   await userRepo.save([admin, subastador, comprador]);
 
-  // 3. Asignar Roles
+
   await userRoleRepo.save([
     userRoleRepo.create({ idUsuario: admin.idUsuario, idRol: adminRole.idRol }),
     userRoleRepo.create({
@@ -68,7 +67,7 @@ async function runSeed() {
     }),
   ]);
 
-  // 4. Categorías
+
   const arte = catRepo.create({
     nombre: 'Arte',
     descripcion: 'Pinturas y esculturas',
@@ -79,7 +78,7 @@ async function runSeed() {
   });
   await catRepo.save([arte, tech]);
 
-  // 5. Subastas
+
   const now = new Date();
   const tomorrow = new Date(now.getTime() + 24 * 60 * 60 * 1000);
 

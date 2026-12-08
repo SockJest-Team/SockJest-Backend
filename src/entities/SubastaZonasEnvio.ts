@@ -9,16 +9,6 @@ import {
 } from 'typeorm';
 import { Subastas } from './Subastas';
 
-/**
- * Zona de envío específica de una subasta (solo cuando
- * `subastas.alcance_envio = 'NacionalRegiones'`).
- *
- * - tipo 'Region'  → un departamento/estado/provincia entero.
- * - tipo 'Ciudad'  → un municipio concreto (codigo = "REGION:Ciudad").
- *
- * Las coordenadas se guardan para que el mapa del formulario pueda dibujar
- * los pins sin volver a consultar el dataset de ubicaciones.
- */
 @Index('idx_zonas_envio_subasta', ['idSubasta'], {})
 @Index('subasta_zonas_envio_pkey', ['idZona'], { unique: true })
 @Entity('subasta_zonas_envio', { schema: 'public' })

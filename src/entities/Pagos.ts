@@ -44,13 +44,12 @@ export class Pagos {
   })
   referenciaPasarela: string | null;
 
-  // --- Pasarela usada (Simulada por defecto, Stripe cuando está configurada) ---
   @Column('character varying', {
     name: 'pasarela',
     length: 20,
-    default: () => "'Simulada'",
+    default: () => "'Interna'",
   })
-  pasarela: 'Simulada' | 'Stripe';
+  pasarela: 'Interna' | 'Stripe';
 
   @Column('character varying', {
     name: 'stripe_intent_id',
@@ -59,7 +58,6 @@ export class Pagos {
   })
   stripeIntentId: string | null;
 
-  /** 'test' | 'live' — depende de la key configurada en el backend. */
   @Column('character varying', {
     name: 'modo_pasarela',
     nullable: true,
