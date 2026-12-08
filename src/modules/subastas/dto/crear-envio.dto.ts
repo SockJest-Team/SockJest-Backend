@@ -6,15 +6,6 @@ import {
   Length,
 } from 'class-validator';
 
-/**
- * Dirección de entrega definida por el ganador de una subasta.
- *
- * El backend valida que respete el alcance de la subasta:
- *  - Internacional    → cualquier país.
- *  - NacionalTodo     → el país debe ser el país de alcance.
- *  - NacionalRegiones → además, la región o el municipio debe estar entre
- *    las zonas permitidas por el subastador.
- */
 export class CrearEnvioDto {
   @IsString()
   @IsNotEmpty()
@@ -41,7 +32,6 @@ export class CrearEnvioDto {
   @Length(10, 300)
   readonly direccion!: string;
 
-  /** Por si el frontend quiere atar el envío al usuario autenticado. */
   @IsOptional()
   @IsUUID()
   readonly idCompradorEsperado?: string;

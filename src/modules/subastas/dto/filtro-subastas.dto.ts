@@ -18,6 +18,14 @@ export class FiltroSubastasDto {
   readonly estado?: string;
 
   @IsOptional()
+  @IsString()
+  readonly pais?: string;
+
+  @IsOptional()
+  @IsString()
+  readonly region?: string;
+
+  @IsOptional()
   @Type(() => Number)
   @IsNumber()
   readonly precioMin?: number;

@@ -68,6 +68,13 @@ export class AuctionGateway
   ) {}
 
   handleConnection(client: SocketAutenticable) {
+    if (!client.handshake.auth?.token) {
+      this.logger.warn(
+        `WS rechazado sin token: ${client.id} (${client.handshake.address ?? 'ip?'})`,
+      );
+      client.disconnect(true);
+      return;
+    }
     this.logger.log(`WS conectado: ${client.id}`);
   }
 
@@ -202,7 +209,7 @@ export class AuctionGateway
 
       return { ok: true };
     } catch (e) {
-      this.emitirError(client, e);
+
       return this.respuestaDeError(e);
     }
   }

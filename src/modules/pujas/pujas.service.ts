@@ -155,6 +155,15 @@ export class PujasService {
       );
     }
 
+    const MONTO_MAXIMO_COP = 1_000_000_000_000;
+    if (monto > MONTO_MAXIMO_COP) {
+      throw apiError(
+        HttpStatus.BAD_REQUEST,
+        ErrorCodes.PUJA_INVALIDA,
+        'El monto de la puja supera el máximo permitido por la plataforma.',
+      );
+    }
+
     const ahora = Date.now();
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
@@ -299,7 +308,11 @@ export class PujasService {
         await pujasRepo.update(pujaVigente.idPuja, {
           estado: 'Perdedora',
         });
-        superadoId = pujaVigente.idUsuario;
+
+        superadoId =
+          pujaVigente.idUsuario === usuario.userId
+            ? null
+            : pujaVigente.idUsuario;
       }
 
       let fechaFinNueva: Date | null = null;

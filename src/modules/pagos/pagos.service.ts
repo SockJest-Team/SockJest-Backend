@@ -5,6 +5,7 @@ import { Pagos } from '../../entities/Pagos';
 import { Subastas } from '../../entities/Subastas';
 import { Notificaciones } from '../../entities/Notificaciones';
 import { Usuarios } from '../../entities/Usuarios';
+import { EnviosPedidos } from '../../entities/EnviosPedidos';
 import { NotificationsGateway } from '../notifications/notifications.gateway';
 import { EmailService } from '../email/email.service';
 import {
@@ -16,8 +17,9 @@ import { ProcesarPagoDto } from './dto/procesar-pago.dto';
 import { apiError } from '../../common/utils/api-error';
 import { ErrorCodes } from '../../common/constants/error-codes';
 
-/** Moneda de la plataforma (COP es "zero-decimal" en Stripe: pesos enteros). */
 const MONEDA = 'cop';
+
+const MONTO_MINIMO_COP = 2_000;
 
 @Injectable()
 export class PagosService {
@@ -35,11 +37,10 @@ export class PagosService {
     private readonly emailService: EmailService,
   ) {}
 
-  /** Configuración pública de pasarelas (para que el front sepa qué mostrar). */
   configPasarela() {
     const stripeActiva = this.pasarelaStripe.configurada;
     return {
-      simulada: true,
+      gatewayLocal: true,
       stripe: stripeActiva,
       modo: stripeActiva ? this.pasarelaStripe.modo : null,
       publishableKey: stripeActiva
@@ -119,7 +120,7 @@ export class PagosService {
 
     const pagoMapeado = this.mapearPago(pago);
 
-    await this.notificarPagoExitoso(pago);
+    await this.notificarPagoExitoso(pago, resultado.metodo);
 
     this.logger.log(
       `Pago ${idPago} procesado: $${monto.toFixed(2)} → ${resultado.referencia}`,
@@ -131,13 +132,6 @@ export class PagosService {
       mensaje: '¡Pago confirmado! El subastador ha sido notificado.',
     };
   }
-
-  // ------------------------------------------------------------------
-  // Stripe: crear el PaymentIntent y confirmar el resultado.
-  // La tarjeta JAMÁS toca nuestros servidores: va directa a Stripe
-  // (Elementos de pago) y nosotros solo verificamos el intent con la
-  // llave secreta del backend.
-  // ------------------------------------------------------------------
 
   async crearIntentoStripe(idPago: string, userId: string) {
     const pago = await this.pagoConRelaciones(idPago);
@@ -158,7 +152,6 @@ export class PagosService {
       );
     }
 
-    // Reutilizar el intent si ya existe y sigue activo.
     const stripe = this.pasarelaStripe.obtenerCliente();
     const modo = this.pasarelaStripe.modo;
 
@@ -177,13 +170,20 @@ export class PagosService {
           };
         }
       } catch {
-        // Intent inexistente o revocado: se crea uno nuevo abajo.
+
       }
     }
 
     const montoPesos = Math.round(parseFloat(pago.monto));
+    if (montoPesos < MONTO_MINIMO_COP) {
+      throw apiError(
+        HttpStatus.CONFLICT,
+        ErrorCodes.PAGO_VENCIDO,
+        `Stripe no permite cobros menores a $${MONTO_MINIMO_COP.toLocaleString('es-CO')} COP. Edita el lote con un precio base más alto.`,
+      );
+    }
     const intent = await stripe.paymentIntents.create({
-      amount: montoPesos,
+      amount: montoPesos * 100,
       currency: MONEDA,
       automatic_payment_methods: { enabled: true },
       metadata: {
@@ -211,7 +211,6 @@ export class PagosService {
     };
   }
 
-  /** Confirma en Stripe el estado real del intent y cierra el pago. */
   async verificarPagoStripe(idPago: string, userId: string) {
     const pago = await this.pagoConRelaciones(idPago);
     this.asegurarDueno(pago, userId);
@@ -248,7 +247,7 @@ export class PagosService {
     await this.pagosRepo.save(pago);
 
     const pagoMapeado = this.mapearPago(pago);
-    await this.notificarPagoExitoso(pago);
+    await this.notificarPagoExitoso(pago, 'Stripe (tarjeta)');
     this.logger.log(
       `Pago ${idPago} confirmado vía Stripe (${pago.modoPasarela}): ${intent.id}`,
     );
@@ -260,11 +259,28 @@ export class PagosService {
     };
   }
 
-  private async notificarPagoExitoso(pago: Pagos): Promise<void> {
+  private async notificarPagoExitoso(
+    pago: Pagos,
+    metodoPago?: string,
+  ): Promise<void> {
     try {
       const subasta = pago.idSubasta2;
       const subastadorId = subasta?.idSubastador?.idUsuario;
       const compradorId = pago.idComprador?.idUsuario;
+
+      const envio = await this.pagosRepo.manager
+        .getRepository(EnviosPedidos)
+        .findOne({
+          where: { idSubasta: subasta?.idSubasta ?? pago.idSubasta },
+        });
+      const datosEnvio = envio
+        ? {
+            ciudad: envio.ciudad,
+            regionNombre: envio.regionNombre,
+            pais: envio.pais,
+            direccion: envio.direccion,
+          }
+        : null;
 
       if (subastadorId) {
         await this.pagosRepo.manager.getRepository(Notificaciones).save(
@@ -315,6 +331,14 @@ export class PagosService {
               titulo: subasta.titulo,
               monto: pago.monto,
               referencia: pago.referenciaPasarela ?? '',
+              metodo:
+                metodoPago ??
+                (pago.pasarela === 'Stripe'
+                  ? 'Stripe (tarjeta)'
+                  : 'Tarjeta'),
+              fecha: pago.fechaPago,
+              idPago: pago.idPago,
+              envio: datosEnvio,
             },
           );
         }
@@ -353,7 +377,7 @@ export class PagosService {
       throw apiError(
         HttpStatus.FORBIDDEN,
         ErrorCodes.PAGO_NO_PROPIO,
-        'Este pago pertenece a otro usuario.',
+        'Este pago pertenece a otro usuario. Inicia sesión con la cuenta que ganó la subasta para pagarlo.',
       );
     }
   }
@@ -369,7 +393,7 @@ export class PagosService {
       fechaPago: p.fechaPago,
       referenciaPasarela: p.referenciaPasarela,
       politicaEnvio: p.idSubasta2?.politicaEnvio ?? '',
-      pasarela: p.pasarela ?? 'Simulada',
+      pasarela: p.pasarela ?? 'Interna',
       modoPasarela: p.modoPasarela ?? null,
     };
   }

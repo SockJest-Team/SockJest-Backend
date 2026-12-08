@@ -47,7 +47,7 @@ export class NotificationsGateway {
         timestamp: Date.now(),
       });
     } catch {
-      /* usuario desconectado — ya está persistida en BD */
+
     }
   }
 

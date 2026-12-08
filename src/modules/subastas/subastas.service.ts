@@ -118,7 +118,6 @@ export class SubastasService {
       });
       const guardada = await em.save(subasta);
 
-      // Zonas de envío específicas (solo en modo NacionalRegiones).
       const zonas = dto.alcanceEnvio?.zonas ?? [];
       if (guardada.alcanceEnvio === 'NacionalRegiones' && zonas.length > 0) {
         await em.save(
@@ -181,6 +180,35 @@ export class SubastasService {
         '(subasta.titulo ILIKE :search OR subasta.descripcion ILIKE :search)',
         { search: `%${filtros.buscar}%` },
       );
+    }
+
+    if (filtros.pais) {
+      query.andWhere(
+        '(subasta.alcanceEnvio = \'Internacional\' OR subasta.paisEnvio = :paisFiltro)',
+        { paisFiltro: filtros.pais },
+      );
+
+      if (filtros.region) {
+        query.andWhere(
+          `(subasta.alcanceEnvio = 'Internacional'
+             OR (subasta.paisEnvio = :paisFiltro AND (
+                  subasta.alcanceEnvio = 'NacionalTodo'
+                  OR EXISTS (
+                    SELECT 1 FROM subasta_zonas_envio zona
+                    WHERE zona.id_subasta = subasta.id_subasta
+                      AND (
+                        (zona.tipo = 'Region' AND zona.codigo = :regionFiltro)
+                        OR (zona.tipo = 'Ciudad' AND zona.codigo LIKE :prefijoCiudad)
+                      )
+                  )
+                )))`,
+          {
+            paisFiltro: filtros.pais,
+            regionFiltro: filtros.region,
+            prefijoCiudad: `${filtros.region}:%`,
+          },
+        );
+      }
     }
 
     query
@@ -351,7 +379,7 @@ export class SubastasService {
       if (Object.keys(cambios).length > 0) {
         await em.update(Subastas, { idSubasta }, cambios);
       }
-      // Reemplazar las zonas de envío cuando se actualiza el alcance.
+
       if (dto.alcanceEnvio !== undefined) {
         await em.delete(SubastaZonasEnvio, { idSubasta });
         const zonas = dto.alcanceEnvio.zonas ?? [];
@@ -471,7 +499,7 @@ export class SubastasService {
           });
         }
       } catch {
-        /* el push nunca rompe la aprobación */
+
       }
     }
 
@@ -543,7 +571,7 @@ export class SubastasService {
         });
       }
     } catch {
-      /* el push nunca rompe el rechazo */
+
     }
 
     return guardada;
@@ -752,20 +780,11 @@ export class SubastasService {
     };
   }
 
-  // ------------------------------------------------------------------
-  // Envío del ganador: definición + consulta, SIEMPRE validando el
-  // alcance de la subasta (Internacional / NacionalTodo / NacionalRegiones)
-  // ------------------------------------------------------------------
-
-  /**
-   * El ganador define dónde recibir su lote. El backend es la única
-   * autoridad: aunque alguien manipule la request del frontend, aquí se
-   * verifica que el destino respete el alcance elegido por el subastador.
-   */
   async definirEnvio(idSubasta: string, dto: CrearEnvioDto, userId: string) {
+
     const subasta = await this.repo.findOne({
       where: { idSubasta },
-      relations: ['idSubastador', 'zonasEnvio'],
+      relations: ['idSubastador', 'idGanador', 'zonasEnvio'],
     });
     if (!subasta) {
       throw apiError(
@@ -814,7 +833,6 @@ export class SubastasService {
 
     const guardado = await this.enviosRepo.save(envio);
 
-    // Notificar al subastador que ya tiene la dirección de entrega.
     try {
       const subastadorId = subasta.idSubastador?.idUsuario;
       if (subastadorId) {
@@ -840,13 +858,12 @@ export class SubastasService {
         });
       }
     } catch {
-      // Las notificaciones no deben bloquear la definición del envío.
+
     }
 
     return this.mapearEnvio(guardado);
   }
 
-  /** Consulta el envío definido (ganador o subastador del lote). */
   async obtenerEnvio(idSubasta: string, userId: string) {
     const subasta = await this.repo.findOne({
       where: { idSubasta },
@@ -865,7 +882,6 @@ export class SubastasService {
       return { definido: false };
     }
 
-    // Solo el ganador y el subastador pueden ver la dirección de entrega.
     if (
       envio.idComprador !== userId &&
       subasta.idSubastador?.idUsuario !== userId
@@ -880,12 +896,11 @@ export class SubastasService {
     return { definido: true, envio: this.mapearEnvio(envio) };
   }
 
-  /** Valida el DTO del envío contra el alcance de la subasta. */
   private validarEnvioContraAlcance(subasta: Subastas, dto: CrearEnvioDto): void {
     const alcance = subasta.alcanceEnvio ?? 'Internacional';
 
     if (alcance === 'Internacional') {
-      return; // Cualquier país del mundo.
+      return;
     }
 
     const paisSubasta = (subasta.paisEnvio ?? '').trim().toLowerCase();
@@ -899,15 +914,14 @@ export class SubastasService {
     }
 
     if (alcance === 'NacionalTodo') {
-      return; // Todo el país del alcance está permitido.
+      return;
     }
 
-    // NacionalRegiones: la región o el municipio debe estar en la lista.
     const zonas = subasta.zonasEnvio ?? [];
     const regionPermitida = zonas.some(
       (z) => z.tipo === 'Region' && z.codigo === dto.regionCodigo.trim(),
     );
-    if (regionPermitida) return; // Departamento entero cubierto.
+    if (regionPermitida) return;
 
     const codigoCiudad = `${dto.regionCodigo.trim()}:${dto.ciudad.trim()}`;
     const ciudadPermitida = zonas.some(
@@ -922,7 +936,6 @@ export class SubastasService {
     );
   }
 
-  /** Coherencia del payload de alcance al crear/editar una subasta. */
   private validarCoherenciaAlcance(
     alcance?: CreateSubastaDto['alcanceEnvio'],
   ): void {

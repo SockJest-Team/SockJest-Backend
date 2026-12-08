@@ -40,7 +40,6 @@ export class Subastas {
   @Column('text', { name: 'politica_envio' })
   politicaEnvio: string;
 
-  // --- Ubicación de envío (LocationPicker del frontend) ---
   @Column('character varying', { name: 'pais', length: 100, nullable: true })
   pais: string | null;
 
@@ -70,10 +69,7 @@ export class Subastas {
     nullable: true,
   })
   radioCoberturaKm: number | null;
-  // --- Fin ubicación de envío (legado del LocationPicker) ---
 
-  // --- Alcance de envío (selector de tres modos del frontend) ---
-  /** Internacional | NacionalTodo | NacionalRegiones */
   @Column('character varying', {
     name: 'alcance_envio',
     length: 20,
@@ -81,7 +77,6 @@ export class Subastas {
   })
   alcanceEnvio: 'Internacional' | 'NacionalTodo' | 'NacionalRegiones';
 
-  /** País al que se puede enviar (obligatorio en modos nacionales). */
   @Column('character varying', {
     name: 'pais_envio',
     length: 100,
@@ -91,7 +86,6 @@ export class Subastas {
 
   @OneToMany(() => SubastaZonasEnvio, (zona) => zona.idSubasta2)
   zonasEnvio: Relation<SubastaZonasEnvio[]>;
-  // --- Fin alcance de envío ---
 
   @Column('numeric', { name: 'precio_base', precision: 12, scale: 2 })
   precioBase: string;

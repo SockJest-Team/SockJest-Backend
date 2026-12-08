@@ -15,6 +15,7 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
+import { Throttle } from '@nestjs/throttler';
 import { SubastasService } from './subastas.service';
 import { ImagenesService } from './imagenes.service';
 import { CreateSubastaDto } from './dto/create-subasta.dto';
@@ -66,6 +67,8 @@ export class SubastasController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('Subastador', 'Usuario', 'Admin')
   @Post('imagenes/verificar')
+
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @UseInterceptors(
     FileInterceptor('archivo', {
       storage: memoryStorage(),
@@ -113,7 +116,6 @@ export class SubastasController {
     return this.subastasService.cancelarInscripcion(id, req.user.userId);
   }
 
-  /** El ganador define dónde recibir el lote (validado contra el alcance). */
   @UseGuards(JwtAuthGuard)
   @Post(':id/envio')
   definirEnvio(
@@ -124,7 +126,6 @@ export class SubastasController {
     return this.subastasService.definirEnvio(id, dto, req.user.userId);
   }
 
-  /** Consulta el envío definido (solo ganador y subastador del lote). */
   @UseGuards(JwtAuthGuard)
   @Get(':id/envio')
   obtenerEnvio(@Param('id') id: string, @Req() req: AuthenticatedRequest) {

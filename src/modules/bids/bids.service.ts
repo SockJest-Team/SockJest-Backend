@@ -29,8 +29,7 @@ export class BidsService {
     await queryRunner.startTransaction();
 
     try {
-      // Lock pesimista: ninguna otra puja concurrente sobre esta misma
-      // subasta puede leer/escribir hasta que esta transacción termine.
+
       const subasta = await queryRunner.manager
         .createQueryBuilder(Subastas, 'subasta')
         .setLock('pessimistic_write')

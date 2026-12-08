@@ -10,6 +10,8 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { SupabaseClient } from '@supabase/supabase-js';
+import { ConfigService } from '@nestjs/config';
+import { createClient } from '@supabase/supabase-js';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { Request } from 'express';
@@ -29,6 +31,7 @@ export class AuthService {
 
   constructor(
     @Inject('SUPABASE_CLIENT') private readonly supabase: SupabaseClient,
+    private readonly config: ConfigService,
     @InjectRepository(Usuarios)
     private readonly usuariosRepo: Repository<Usuarios>,
     @InjectRepository(Roles) private readonly rolesRepo: Repository<Roles>,
@@ -39,6 +42,13 @@ export class AuthService {
     private readonly userRolesService: UserRolesService,
     private readonly emailService: EmailService,
   ) {}
+
+  private clienteSesionEfimero(): SupabaseClient {
+    return createClient(
+      this.config.getOrThrow<string>('SUPABASE_URL'),
+      this.config.getOrThrow<string>('SUPABASE_SERVICE_ROLE_KEY'),
+    );
+  }
 
   async register(dto: RegisterDto) {
     const existe = await this.usuariosRepo.findOneBy({ correo: dto.correo });
@@ -113,7 +123,9 @@ export class AuthService {
   }
 
   async login(dto: LoginDto, req: Request) {
-    const { data, error } = await this.supabase.auth.signInWithPassword({
+
+    const clienteSesion = this.clienteSesionEfimero();
+    const { data, error } = await clienteSesion.auth.signInWithPassword({
       email: dto.correo,
       password: dto.contraseña,
     });
@@ -165,7 +177,9 @@ export class AuthService {
   }
 
   async refreshSession(refreshToken: string) {
-    const { data, error } = await this.supabase.auth.refreshSession({
+
+    const clienteSesion = this.clienteSesionEfimero();
+    const { data, error } = await clienteSesion.auth.refreshSession({
       refresh_token: refreshToken,
     });
 
@@ -214,13 +228,6 @@ export class AuthService {
     };
   }
 
-  // ------------------------------------------------------------------
-  // Recuperación de contraseña con OTP (código de 6 dígitos por correo).
-  //
-  // El código lo genera y verifica Supabase; nosotros solo lo enviamos
-  // por correo con nuestra propia plantilla. La respuesta es idéntica
-  // exista o no la cuenta (no revelamos correos registrados).
-  // ------------------------------------------------------------------
   async solicitarRecuperacion(correo: string) {
     const respuestaGenerica = {
       mensaje:
@@ -239,7 +246,7 @@ export class AuthService {
       });
 
       if (error || !data?.properties?.email_otp) {
-        // No revelamos nada al cliente: se registra y se responde igual.
+
         this.logger.error(
           'generateLink(recovery) falló:',
           error?.message ?? 'sin OTP',
@@ -254,7 +261,7 @@ export class AuthService {
 
       this.logger.log(`Código de recuperación enviado a ${correo}`);
     } catch (e) {
-      // Nunca revelamos si el correo existe; los errores solo se registran.
+
       this.logger.warn(
         `Recuperación para ${correo} no completada: ${
           e instanceof Error ? e.message : String(e)
@@ -265,13 +272,7 @@ export class AuthService {
     return respuestaGenerica;
   }
 
-  /**
-   * Primer login social (Google): la cuenta ya existe en Supabase Auth
-   * (la creó el redirect OAuth), pero puede faltarle la fila en la tabla
-   * `usuarios` y su rol. Este endpoint la crea con rol Comprador usando
-   * los datos AUTORITATIVOS de Supabase (no lo que envíe el cliente).
-   */
-  async sincronizarOauth(userId: string) {
+  async sincronizarOauth(userId: string, rolElegido?: string) {
     const { data, error } = await this.supabase.auth.admin.getUserById(userId);
     if (error || !data?.user?.email) {
       throw apiError(
@@ -283,6 +284,16 @@ export class AuthService {
 
     const existente = await this.usuariosRepo.findOneBy({ idUsuario: userId });
     if (!existente) {
+
+      const ROLES_REGISTRO = ['Comprador', 'Subastador', 'Usuario'];
+      if (!rolElegido || !ROLES_REGISTRO.includes(rolElegido)) {
+        throw apiError(
+          HttpStatus.BAD_REQUEST,
+          ErrorCodes.REGISTRO_GOOGLE_INCOMPLETO,
+          'Selecciona tu rol para completar el registro con Google.',
+        );
+      }
+
       const metadatos = data.user.user_metadata ?? {};
       const nombre =
         metadatos.full_name ??
@@ -299,25 +310,39 @@ export class AuthService {
       });
       await this.usuariosRepo.save(nuevo);
 
-      const rol = await this.rolesRepo.findOneBy({ nombreRol: 'Comprador' });
-      if (rol) {
-        await this.usuarioRolesRepo.save(
-          this.usuarioRolesRepo.create({
-            idUsuario: userId,
-            idRol: rol.idRol,
-          }),
+      const rol = await this.rolesRepo.findOneBy({ nombreRol: rolElegido });
+      if (!rol) {
+        throw apiError(
+          HttpStatus.INTERNAL_SERVER_ERROR,
+          ErrorCodes.ERROR_REGISTRO,
+          'Rol no configurado en la base de datos.',
         );
       }
-      this.logger.log(`Perfil creado para login social: ${data.user.email}`);
+      await this.usuarioRolesRepo.save(
+        this.usuarioRolesRepo.create({
+          idUsuario: userId,
+          idRol: rol.idRol,
+        }),
+      );
+      this.logger.log(
+        `Perfil creado para login social (${rolElegido}): ${data.user.email}`,
+      );
     } else if (existente.estado !== 'Activo') {
       throw apiError(
         HttpStatus.FORBIDDEN,
-        'CUENTA_BLOQUEADA',
+        ErrorCodes.CUENTA_BLOQUEADA,
         'Tu cuenta está bloqueada o inactiva. Contacta al administrador.',
       );
     }
 
     return this.quienSoy(userId);
+  }
+
+  async verificarOauth(userId: string): Promise<{ existe: boolean }> {
+    const existente = await this.usuariosRepo.findOneBy({
+      idUsuario: userId,
+    });
+    return { existe: Boolean(existente) };
   }
 
   async logout(userId: string, accessToken?: string): Promise<void> {    await this.sesionesRepo.update(

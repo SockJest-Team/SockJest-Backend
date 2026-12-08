@@ -5,25 +5,56 @@ interface Destinatario {
   nombre: string;
 }
 
+interface RemitenteBrevo {
+  email: string;
+
+  name: string;
+}
+
+type ProveedorCorreo = 'brevo' | 'resend' | 'ninguno';
+
 @Injectable()
 export class EmailService {
   private readonly logger = new Logger(EmailService.name);
-  private readonly apiKey: string | undefined = process.env.RESEND_API_KEY;
 
+  private readonly brevoApiKey: string | undefined =
+    process.env.BREVO_API_KEY;
+  private readonly brevoUrl: string =
+    process.env.BREVO_API_URL ?? 'https://api.brevo.com/v3';
+  private readonly remitenteBrevo: RemitenteBrevo | undefined =
+    process.env.BREVO_EMAIL_REMITENTE
+      ? {
+          email: process.env.BREVO_EMAIL_REMITENTE,
+          name: process.env.BREVO_NOMBRE_REMITENTE ?? 'LiveBid',
+        }
+      : undefined;
+
+  private readonly resendApiKey: string | undefined =
+    process.env.RESEND_API_KEY;
   private readonly from: string =
     process.env.EMAIL_FROM ?? 'LiveBid <onboarding@resend.dev>';
 
   private readonly frontendUrl: string =
     process.env.FRONTEND_URL ?? 'http://localhost:3000';
 
+  private readonly proveedor: ProveedorCorreo;
+
   constructor() {
-    if (!this.apiKey) {
-      this.logger.warn(
-        'RESEND_API_KEY no configurada — los correos serán omitidos (modo no-op)',
+    if (this.brevoApiKey && this.remitenteBrevo) {
+      this.proveedor = 'brevo';
+      this.logger.log(
+        `EmailService listo — proveedor: Brevo · remitente: ${this.remitenteBrevo.name} <${this.remitenteBrevo.email}> · frontend: ${this.frontendUrl}`,
+      );
+    } else if (this.resendApiKey) {
+      this.proveedor = 'resend';
+      this.logger.log(
+        `EmailService listo — proveedor: Resend · remitente: ${this.from} · frontend: ${this.frontendUrl}`,
       );
     } else {
-      this.logger.log(
-        `EmailService listo — remitente: ${this.from} · frontend: ${this.frontendUrl}`,
+      this.proveedor = 'ninguno';
+      this.logger.warn(
+        'Sin BREVO_API_KEY ni RESEND_API_KEY — los correos serán omitidos (modo no-op). ' +
+          'Brevo se prefiere: define BREVO_API_KEY y BREVO_EMAIL_REMITENTE (remitente verificado en Brevo).',
       );
     }
   }
@@ -33,40 +64,93 @@ export class EmailService {
     asunto: string,
     html: string,
   ): Promise<void> {
-    if (!this.apiKey) {
+    const intento = async () => {
+      if (this.proveedor === 'brevo') {
+        await this.enviarConBrevo(to, asunto, html);
+      } else if (this.proveedor === 'resend') {
+        await this.enviarConResend(to, asunto, html);
+      } else {
+        this.logger.warn(
+          `Correo omitido (sin proveedor): "${asunto}" → ${to.email}`,
+        );
+      }
+    };
+
+    try {
+      await intento();
+    } catch (primerError) {
+
       this.logger.warn(
-        `Correo omitido (sin API key): "${asunto}" → ${to.email}`,
+        `Correo "${asunto}" → ${to.email} falló (${primerError instanceof Error ? primerError.message : String(primerError)}). Reintentando en 1.5s…`,
+      );
+      await new Promise((r) => setTimeout(r, 1500));
+      try {
+        await intento();
+      } catch (e) {
+        this.logger.error(
+          `Correo "${asunto}" → ${to.email} falló definitivamente: ${e instanceof Error ? e.message : String(e)}`,
+        );
+      }
+    }
+  }
+
+  private async enviarConBrevo(
+    to: Destinatario,
+    asunto: string,
+    html: string,
+  ): Promise<void> {
+    const res = await fetch(`${this.brevoUrl}/smtp/email`, {
+      method: 'POST',
+      headers: {
+        'api-key': this.brevoApiKey ?? '',
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        sender: this.remitenteBrevo,
+        to: [{ email: to.email, name: to.nombre }],
+        subject: asunto,
+        htmlContent: html,
+      }),
+    });
+
+    if (!res.ok) {
+      const detalle = await res.text();
+
+      this.logger.error(
+        `Brevo falló (${res.status}) para ${to.email}: ${detalle.slice(0, 300)}`,
       );
       return;
     }
+    this.logger.log(`Correo enviado vía Brevo: "${asunto}" → ${to.email}`);
+  }
 
-    try {
-      const res = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${this.apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          from: this.from,
-          to: [to.email],
-          subject: asunto,
-          html,
-        }),
-      });
+  private async enviarConResend(
+    to: Destinatario,
+    asunto: string,
+    html: string,
+  ): Promise<void> {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${this.resendApiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: this.from,
+        to: [to.email],
+        subject: asunto,
+        html,
+      }),
+    });
 
-      if (!res.ok) {
-        this.logger.error(
-          `Resend falló (${res.status}) para ${to.email}: ${await res.text()}`,
-        );
-      } else {
-        this.logger.log(`Correo enviado: "${asunto}" → ${to.email}`);
-      }
-    } catch (e) {
+    if (!res.ok) {
       this.logger.error(
-        `Resend inaccesible: ${e instanceof Error ? e.message : String(e)}`,
+        `Resend falló (${res.status}) para ${to.email}: ${(await res.text()).slice(0, 300)}`,
       );
+      return;
     }
+    this.logger.log(`Correo enviado vía Resend: "${asunto}" → ${to.email}`);
   }
 
   private plantilla(titulo: string, cuerpoHtml: string): string {
@@ -113,7 +197,6 @@ export class EmailService {
     );
   }
 
-  /** Código OTP (6 dígitos) para restablecer la contraseña. */
   async correoCodigoRecuperacion(
     destinatario: Destinatario,
     datos: { codigo: string },
@@ -153,19 +236,51 @@ export class EmailService {
 
   async correoPagoConfirmadoComprador(
     comprador: Destinatario,
-    pago: { titulo: string; monto: string; referencia: string },
+    pago: {
+      titulo: string;
+      monto: string;
+      referencia: string;
+      metodo?: string;
+      fecha?: Date | null;
+      idPago?: string;
+      envio?: {
+        ciudad: string;
+        regionNombre: string;
+        pais: string;
+        direccion: string;
+      } | null;
+    },
   ): Promise<void> {
+    const fila = (
+      etiqueta: string,
+      valor: string,
+      estiloExtra = '',
+    ) => `<tr><td style="padding:8px 0;border-bottom:1px solid #e7e5e4;color:#78716c;">${etiqueta}</td><td style="text-align:right;border-bottom:1px solid #e7e5e4;${estiloExtra}">${valor}</td></tr>`;
+
+    const fechaLegible = pago.fecha
+      ? new Intl.DateTimeFormat('es-CO', {
+          dateStyle: 'long',
+          timeStyle: 'short',
+        }).format(new Date(pago.fecha))
+      : '';
+
     await this.enviar(
       comprador,
-      `Pago confirmado — ${pago.titulo}`,
+      `Comprobante de pago — ${pago.titulo}`,
       this.plantilla(
-        'Pago confirmado ✅',
-        `<p style="font-size:15px;line-height:1.7;">Hola <b>${comprador.nombre}</b>, tu pago por <b>«${pago.titulo}»</b> fue procesado exitosamente.</p>
+        'Comprobante de pago ✅',
+        `<p style="font-size:15px;line-height:1.7;">Hola <b>${comprador.nombre}</b>, tu pago por <b>«${pago.titulo}»</b> se procesó exitosamente. Guarda este correo como comprobante.</p>
          <table style="width:100%;border-collapse:collapse;margin-top:16px;font-size:14px;">
-           <tr><td style="padding:8px 0;border-bottom:1px solid #e7e5e4;color:#78716c;">Monto pagado</td><td style="text-align:right;border-bottom:1px solid #e7e5e4;"><b>${this.formatoMoneda(pago.monto)}</b></td></tr>
-           <tr><td style="padding:8px 0;color:#78716c;">Referencia</td><td style="text-align:right;font-family:monospace;font-size:12px;">${pago.referencia}</td></tr>
+           ${fila('Nº de pago', pago.idPago ? `#${pago.idPago}` : '—', 'font-family:monospace;font-size:12px;')}
+           ${fila('Monto pagado', `<b>${this.formatoMoneda(pago.monto)}</b>`)}
+           ${pago.metodo ? fila('Método de pago', pago.metodo) : ''}
+           ${fila('Referencia', pago.referencia || '—', 'font-family:monospace;font-size:12px;')}
+           ${fechaLegible ? fila('Fecha', fechaLegible) : ''}
+           ${pago.envio ? fila('Envío a', `${pago.envio.direccion}, ${pago.envio.ciudad} (${pago.envio.regionNombre}, ${pago.envio.pais})`) : ''}
+           ${fila('Estado', '<b style="color:#166534;">Pagado ✓</b>')}
          </table>
-         <p style="font-size:15px;line-height:1.7;margin-top:16px;">El subastador ya fue notificado y coordinarán el envío de tu pieza.</p>`,
+         <p style="font-size:15px;line-height:1.7;margin-top:16px;">El subastador ya fue notificado${pago.envio ? '' : ' y definirán el envío de tu pieza'}.</p>
+         <a href="${this.frontendUrl}/pagos" style="display:inline-block;margin-top:8px;background:#1c1917;color:#fff;font-family:monospace;font-size:12px;letter-spacing:0.1em;padding:14px 24px;text-decoration:none;">VER MIS PAGOS</a>`,
       ),
     );
   }

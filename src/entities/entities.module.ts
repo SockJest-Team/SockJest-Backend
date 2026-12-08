@@ -15,7 +15,6 @@ import { Sesiones } from './Sesiones';
 import { SubastaImagenes } from './SubastaImagenes';
 import { SubastaZonasEnvio } from './SubastaZonasEnvio';
 import { EnviosPedidos } from './EnviosPedidos';
-// agrega cualquier otra entidad que tengas en la carpeta
 
 const ENTITIES = [
   Usuarios,
