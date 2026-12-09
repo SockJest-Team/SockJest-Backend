@@ -32,6 +32,15 @@ export class Usuarios {
   })
   estado: string;
 
+  @Column('text', { name: 'motivo_estado', nullable: true })
+  motivoEstado: string | null;
+
+  @Column('timestamp with time zone', {
+    name: 'fecha_estado',
+    nullable: true,
+  })
+  fechaEstado: Date | null;
+
   @Column('inet', { name: 'ultima_ip', nullable: true })
   ultimaIp: string | null;
 

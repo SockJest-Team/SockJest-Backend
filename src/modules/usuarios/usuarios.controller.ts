@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import { UsuariosService } from './usuarios.service';
 import { UpdateUsuarioDto } from './dto/update-usuario.dto';
+import { EstadoUsuarioDto } from './dto/estado-usuario.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -67,6 +68,16 @@ export class UsuariosController {
       delete dto.estado;
     }
     return this.usuariosService.update(id, dto);
+  }
+
+  @Patch(':id/estado')
+  @Roles('Admin')
+  actualizarEstado(
+    @Param('id') id: string,
+    @Body() dto: EstadoUsuarioDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.usuariosService.actualizarEstado(req.user.userId, id, dto);
   }
 
   @Delete(':id')
