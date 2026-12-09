@@ -28,6 +28,7 @@ import { ReservasGestionModule } from './modules/reservas-gestion/reservas.modul
 import { BandejaModule } from './modules/bandeja/bandeja.module';
 import { ReportesModule } from './modules/reportes/reportes.module';
 import { ApelacionesModule } from './modules/apelaciones/apelaciones.module';
+import { KeepAliveModule } from './modules/keep-alive/keep-alive.module';
 
 @Module({
   imports: [
@@ -85,6 +86,7 @@ import { ApelacionesModule } from './modules/apelaciones/apelaciones.module';
     BandejaModule,
     ReportesModule,
     ApelacionesModule,
+    KeepAliveModule,
   ],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })

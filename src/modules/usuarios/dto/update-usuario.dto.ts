@@ -9,6 +9,6 @@ export class UpdateUsuarioDto {
   telefono?: string;
 
   @IsOptional()
-  @IsIn(['Activo', 'Inactivo', 'Bloqueado'])
+  @IsIn(['Activo', 'Inactivo', 'Bloqueado', 'Suspendido'])
   estado?: string;
 }

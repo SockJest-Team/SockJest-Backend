@@ -14,6 +14,7 @@ import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { RefreshDto } from './dto/refresh.dto';
 import { RecuperarContrasenaDto } from './dto/recuperar-contrasena.dto';
+import { RecuperarVerificarDto } from './dto/recuperar-verificar.dto';
 import { SincronizarOauthDto } from './dto/sincronizar-oauth.dto';
 import { Request } from 'express';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -40,6 +41,13 @@ export class AuthController {
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   recuperarContrasena(@Body() dto: RecuperarContrasenaDto) {
     return this.authService.solicitarRecuperacion(dto.correo);
+  }
+
+  @Post('recuperar-contrasena/verificar')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  verificarRecuperacion(@Body() dto: RecuperarVerificarDto) {
+    return this.authService.verificarYRestablecer(dto);
   }
 
   @UseGuards(JwtAuthGuard)

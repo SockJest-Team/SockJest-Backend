@@ -15,5 +15,6 @@ import { CommonModule } from '../../common/common.module';
   ],
   controllers: [UsuariosController],
   providers: [UsuariosService],
+  exports: [UsuariosService],
 })
 export class UsuariosModule {}

@@ -24,6 +24,8 @@ import { apiError } from '../../common/utils/api-error';
 import { ErrorCodes } from '../../common/constants/error-codes';
 import { limpiarIp } from '../../common/utils/ip.util';
 import { EmailService } from '../email/email.service';
+import { UsuariosService } from '../usuarios/usuarios.service';
+import { RecuperarVerificarDto } from './dto/recuperar-verificar.dto';
 
 @Injectable()
 export class AuthService {
@@ -41,6 +43,7 @@ export class AuthService {
     private readonly sesionesRepo: Repository<Sesiones>,
     private readonly userRolesService: UserRolesService,
     private readonly emailService: EmailService,
+    private readonly usuariosService: UsuariosService,
   ) {}
 
   private clienteSesionEfimero(): SupabaseClient {
@@ -145,8 +148,17 @@ export class AuthService {
       await this.supabase.auth.admin.signOut(data.session.access_token);
       throw apiError(
         HttpStatus.FORBIDDEN,
-        'CUENTA_BLOQUEADA',
-        'Tu cuenta está bloqueada o inactiva. Contacta al administrador.',
+        ErrorCodes.CUENTA_BLOQUEADA,
+        usuario
+          ? this.mensajePorEstado(usuario.estado)
+          : 'Tu cuenta está eliminada o inactiva.',
+        usuario
+          ? {
+              estado: usuario.estado,
+              motivo: usuario.motivoEstado,
+              fechaEstado: usuario.fechaEstado,
+            }
+          : undefined,
       );
     }
 
@@ -223,6 +235,9 @@ export class AuthService {
         id: usuario.idUsuario,
         nombre: usuario.nombreCompleto,
         email: usuario.correo,
+        estado: usuario.estado,
+        motivoEstado: usuario.motivoEstado,
+        fechaEstado: usuario.fechaEstado,
         roles,
       },
     };
@@ -331,18 +346,173 @@ export class AuthService {
       throw apiError(
         HttpStatus.FORBIDDEN,
         ErrorCodes.CUENTA_BLOQUEADA,
-        'Tu cuenta está bloqueada o inactiva. Contacta al administrador.',
+        this.mensajePorEstado(existente.estado),
+        {
+          estado: existente.estado,
+          motivo: existente.motivoEstado,
+          fechaEstado: existente.fechaEstado,
+        },
       );
     }
 
     return this.quienSoy(userId);
   }
 
-  async verificarOauth(userId: string): Promise<{ existe: boolean }> {
+  async verificarOauth(
+    userId: string,
+  ): Promise<{
+    existe: boolean;
+    estado?: string;
+    motivo?: string | null;
+    fechaEstado?: Date | null;
+  }> {
     const existente = await this.usuariosRepo.findOneBy({
       idUsuario: userId,
     });
-    return { existe: Boolean(existente) };
+
+    if (!existente) {
+      return { existe: false };
+    }
+
+    if (existente.estado === 'Inactivo') {
+      try {
+        await this.usuariosService.purgarUsuario(userId);
+      } catch (e) {
+        this.logger.error(
+          'Purga de usuario inactivo falló:',
+          e instanceof Error ? e.message : e,
+        );
+        throw apiError(
+          HttpStatus.INTERNAL_SERVER_ERROR,
+          'PURGA_FALLIDA',
+          'No pudimos eliminar los datos del usuario. Intenta de nuevo.',
+        );
+      }
+      return { existe: false };
+    }
+
+    if (
+      existente.estado === 'Suspendido' ||
+      existente.estado === 'Bloqueado'
+    ) {
+      return {
+        existe: true,
+        estado: existente.estado,
+        motivo: existente.motivoEstado,
+        fechaEstado: existente.fechaEstado,
+      };
+    }
+
+    return { existe: true };
+  }
+
+  async verificarYRestablecer(dto: RecuperarVerificarDto) {
+    const usuario = await this.usuariosRepo.findOneBy({
+      correo: dto.correo,
+    });
+    if (!usuario || usuario.estado !== 'Activo') {
+      throw apiError(
+        HttpStatus.FORBIDDEN,
+        ErrorCodes.CUENTA_BLOQUEADA,
+        'Tu cuenta no puede restablecer la contraseña.',
+      );
+    }
+
+    const url = `${this.config.getOrThrow<string>('SUPABASE_URL')}/auth/v1/verify`;
+    const apiKey = this.config.getOrThrow<string>(
+      'SUPABASE_SERVICE_ROLE_KEY',
+    );
+
+    const respuesta = await fetch(url, {
+      method: 'POST',
+      headers: {
+        apikey: apiKey,
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        email: dto.correo,
+        token: dto.codigo,
+        type: 'recovery',
+      }),
+    });
+
+    const cuerpo = (await respuesta.json().catch(() => null)) as {
+      user?: { id?: string };
+      access_token?: string;
+      error_code?: string;
+      error_description?: string;
+      msg?: string;
+    } | null;
+
+    if (!respuesta.ok) {
+      const descripcion = `${cuerpo?.error_code ?? ''} ${
+        cuerpo?.error_description ?? ''
+      } ${cuerpo?.msg ?? ''}`;
+      if (
+        cuerpo?.error_code === 'otp_expired' ||
+        descripcion.includes('expired')
+      ) {
+        throw apiError(
+          HttpStatus.BAD_REQUEST,
+          'CODIGO_EXPIRADO',
+          'El código expiró. Pide uno nuevo.',
+        );
+      }
+      throw apiError(
+        HttpStatus.BAD_REQUEST,
+        'CODIGO_INVALIDO',
+        'Código incorrecto. Revísalo e intenta de nuevo.',
+      );
+    }
+
+    const idAuth = cuerpo?.user?.id;
+    if (!idAuth) {
+      throw apiError(
+        HttpStatus.BAD_REQUEST,
+        'CODIGO_INVALIDO',
+        'Código incorrecto. Revísalo e intenta de nuevo.',
+      );
+    }
+
+    const { error } = await this.supabase.auth.admin.updateUserById(idAuth, {
+      password: dto.nueva_contrasena,
+    });
+
+    if (error) {
+      this.logger.error('updateUserById falló:', error.message);
+      throw apiError(
+        HttpStatus.INTERNAL_SERVER_ERROR,
+        'ERROR_REESTABLECER',
+        'No pudimos actualizar la contraseña. Intenta de nuevo.',
+      );
+    }
+
+    if (cuerpo?.access_token) {
+      try {
+        await this.supabase.auth.admin.signOut(cuerpo.access_token);
+      } catch (e) {
+        this.logger.warn(
+          'No se pudo cerrar la sesión de recuperación:',
+          e instanceof Error ? e.message : e,
+        );
+      }
+    }
+
+    return {
+      mensaje:
+        'Contraseña restablecida. Inicia sesión con tu nueva contraseña.',
+    };
+  }
+
+  private mensajePorEstado(estado: string): string {
+    if (estado === 'Suspendido') {
+      return 'Tu cuenta está suspendida.';
+    }
+    if (estado === 'Bloqueado') {
+      return 'Tu cuenta fue baneada.';
+    }
+    return 'Tu cuenta está eliminada o inactiva.';
   }
 
   async logout(userId: string, accessToken?: string): Promise<void> {    await this.sesionesRepo.update(

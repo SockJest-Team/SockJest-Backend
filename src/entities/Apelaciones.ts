@@ -27,6 +27,15 @@ export class Apelaciones {
   })
   estado: string;
 
+  @Column('text', { name: 'respuesta', nullable: true })
+  respuesta: string | null;
+
+  @Column('timestamp with time zone', {
+    name: 'fecha_resolucion',
+    nullable: true,
+  })
+  fechaResolucion: Date | null;
+
   @CreateDateColumn({ name: 'fecha_creacion' })
   fechaCreacion: Date;
 

@@ -14,6 +14,7 @@ interface CuerpoErrorNormalizado {
   statusCode: number;
   code: string;
   message: string;
+  detalles?: Record<string, unknown>;
 }
 
 const MENSAJE_5XX = 'Algo salió inesperado. Intenta de nuevo en unos momentos.';
@@ -69,12 +70,20 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
   private normalizar(exception: unknown): CuerpoErrorNormalizado {
     if (exception instanceof ApiException) {
-      const body = exception.getResponse() as { code: string; message: string };
-      return {
+      const body = exception.getResponse() as {
+        code: string;
+        message: string;
+        detalles?: Record<string, unknown>;
+      };
+      const normalizado: CuerpoErrorNormalizado = {
         statusCode: exception.getStatus(),
         code: body.code,
         message: body.message,
       };
+      if (body.detalles) {
+        normalizado.detalles = body.detalles;
+      }
+      return normalizado;
     }
 
     if (exception instanceof HttpException) {
