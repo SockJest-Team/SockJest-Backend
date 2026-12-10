@@ -12,10 +12,11 @@ jobs:
       - name: Ping a Render
         run: |
           echo "⏰ $(date -u) — despertando Render..."
-          STATUS=$(curl -s -o /dev/null -w "%{http_code}" https://livebid-api.onrender.com/api)
-          echo "Respuesta: HTTP $STATUS"
-          # 200 = vivo ✅ (cualquier respuesta despertó el servidor)
-          if [ "$STATUS" -ge 200 ] && [ "$STATUS" -lt 500 ]; then
+          STATUS=$(curl -sf -o /dev/null -w "%{http_code}" https://sockjest-backend.onrender.com/api)
+          EXITO=$?
+          echo "Respuesta: HTTP $STATUS (curl exit $EXITO)"
+          # -f hace fallar curl ante 4xx/5xx: un 404 ya NO cuenta como éxito
+          if [ "$EXITO" -eq 0 ] && [ "$STATUS" -ge 200 ] && [ "$STATUS" -lt 500 ]; then
             echo "✅ Render despierto y respondiendo"
           else
             echo "⚠️ Render respondió $STATUS (se despertará en reintento)"
