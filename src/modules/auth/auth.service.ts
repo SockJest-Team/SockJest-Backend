@@ -26,14 +26,25 @@ import { limpiarIp } from '../../common/utils/ip.util';
 import { EmailService } from '../email/email.service';
 import { UsuariosService } from '../usuarios/usuarios.service';
 import { RecuperarVerificarDto } from './dto/recuperar-verificar.dto';
+import { createHash, randomInt } from 'crypto';
+import type { Redis } from 'ioredis';
+import { REDIS_CLIENT } from '../../config/redis.provider';
+
+const TTL_CODIGO_RECUPERACION_S = 600;
 
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
 
+  private readonly codigosRecuperacion = new Map<
+    string,
+    { hash: string; expira: number }
+  >();
+
   constructor(
     @Inject('SUPABASE_CLIENT') private readonly supabase: SupabaseClient,
     private readonly config: ConfigService,
+    @Inject(REDIS_CLIENT) private readonly redis: Redis | null,
     @InjectRepository(Usuarios)
     private readonly usuariosRepo: Repository<Usuarios>,
     @InjectRepository(Roles) private readonly rolesRepo: Repository<Roles>,
@@ -255,23 +266,14 @@ export class AuthService {
         return respuestaGenerica;
       }
 
-      const { data, error } = await this.supabase.auth.admin.generateLink({
-        type: 'recovery',
-        email: correo,
-      });
+      const codigo = String(randomInt(0, 1_000_000)).padStart(6, '0');
+      const hash = createHash('sha256').update(codigo).digest('hex');
 
-      if (error || !data?.properties?.email_otp) {
-
-        this.logger.error(
-          'generateLink(recovery) falló:',
-          error?.message ?? 'sin OTP',
-        );
-        return respuestaGenerica;
-      }
+      await this.guardarCodigoRecuperacion(correo, hash);
 
       await this.emailService.correoCodigoRecuperacion(
         { email: usuario.correo, nombre: usuario.nombreCompleto },
-        { codigo: data.properties.email_otp },
+        { codigo },
       );
 
       this.logger.log(`Código de recuperación enviado a ${correo}`);
@@ -412,72 +414,38 @@ export class AuthService {
     });
     if (!usuario || usuario.estado !== 'Activo') {
       throw apiError(
-        HttpStatus.FORBIDDEN,
-        ErrorCodes.CUENTA_BLOQUEADA,
-        'Tu cuenta no puede restablecer la contraseña.',
+        HttpStatus.BAD_REQUEST,
+        'CODIGO_EXPIRADO',
+        'El código expiró o no fue solicitado. Solicita uno nuevo.',
       );
     }
 
-    const url = `${this.config.getOrThrow<string>('SUPABASE_URL')}/auth/v1/verify`;
-    const apiKey = this.config.getOrThrow<string>(
-      'SUPABASE_SERVICE_ROLE_KEY',
+    const hashGuardado = await this.leerCodigoRecuperacion(dto.correo);
+    if (!hashGuardado) {
+      throw apiError(
+        HttpStatus.BAD_REQUEST,
+        'CODIGO_EXPIRADO',
+        'El código expiró o no fue solicitado. Solicita uno nuevo.',
+      );
+    }
+
+    const hashRecibido = createHash('sha256')
+      .update(dto.codigo)
+      .digest('hex');
+    if (hashRecibido !== hashGuardado) {
+      throw apiError(
+        HttpStatus.BAD_REQUEST,
+        'CODIGO_INVALIDO',
+        'El código no coincide. Revisa el último correo que te enviamos e inténtalo de nuevo.',
+      );
+    }
+
+    await this.borrarCodigoRecuperacion(dto.correo);
+
+    const { error } = await this.supabase.auth.admin.updateUserById(
+      usuario.idUsuario,
+      { password: dto.nueva_contrasena },
     );
-
-    const respuesta = await fetch(url, {
-      method: 'POST',
-      headers: {
-        apikey: apiKey,
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        email: dto.correo,
-        token: dto.codigo,
-        type: 'recovery',
-      }),
-    });
-
-    const cuerpo = (await respuesta.json().catch(() => null)) as {
-      user?: { id?: string };
-      access_token?: string;
-      error_code?: string;
-      error_description?: string;
-      msg?: string;
-    } | null;
-
-    if (!respuesta.ok) {
-      const descripcion = `${cuerpo?.error_code ?? ''} ${
-        cuerpo?.error_description ?? ''
-      } ${cuerpo?.msg ?? ''}`;
-      if (
-        cuerpo?.error_code === 'otp_expired' ||
-        descripcion.includes('expired')
-      ) {
-        throw apiError(
-          HttpStatus.BAD_REQUEST,
-          'CODIGO_EXPIRADO',
-          'El código expiró. Pide uno nuevo.',
-        );
-      }
-      throw apiError(
-        HttpStatus.BAD_REQUEST,
-        'CODIGO_INVALIDO',
-        'Código incorrecto. Revísalo e intenta de nuevo.',
-      );
-    }
-
-    const idAuth = cuerpo?.user?.id;
-    if (!idAuth) {
-      throw apiError(
-        HttpStatus.BAD_REQUEST,
-        'CODIGO_INVALIDO',
-        'Código incorrecto. Revísalo e intenta de nuevo.',
-      );
-    }
-
-    const { error } = await this.supabase.auth.admin.updateUserById(idAuth, {
-      password: dto.nueva_contrasena,
-    });
 
     if (error) {
       this.logger.error('updateUserById falló:', error.message);
@@ -488,21 +456,59 @@ export class AuthService {
       );
     }
 
-    if (cuerpo?.access_token) {
-      try {
-        await this.supabase.auth.admin.signOut(cuerpo.access_token);
-      } catch (e) {
-        this.logger.warn(
-          'No se pudo cerrar la sesión de recuperación:',
-          e instanceof Error ? e.message : e,
-        );
-      }
-    }
-
     return {
       mensaje:
         'Contraseña restablecida. Inicia sesión con tu nueva contraseña.',
     };
+  }
+
+  private async guardarCodigoRecuperacion(
+    correo: string,
+    hash: string,
+  ): Promise<void> {
+    const clave = `recuperar:${correo}`;
+    this.codigosRecuperacion.set(clave, {
+      hash,
+      expira: Date.now() + TTL_CODIGO_RECUPERACION_S * 1_000,
+    });
+    try {
+      await this.redis?.set(clave, hash, 'EX', TTL_CODIGO_RECUPERACION_S);
+    } catch (e) {
+      this.logger.warn(
+        'Redis no disponible al guardar el código (usando memoria local):',
+        e instanceof Error ? e.message : e,
+      );
+    }
+  }
+
+  private async leerCodigoRecuperacion(correo: string): Promise<string | null> {
+    const clave = `recuperar:${correo}`;
+    try {
+      const enRedis = await this.redis?.get(clave);
+      if (enRedis) return enRedis;
+    } catch (e) {
+      this.logger.warn(
+        'Redis no disponible al leer el código (usando memoria local):',
+        e instanceof Error ? e.message : e,
+      );
+    }
+    const enMemoria = this.codigosRecuperacion.get(clave);
+    if (!enMemoria) return null;
+    if (enMemoria.expira <= Date.now()) {
+      this.codigosRecuperacion.delete(clave);
+      return null;
+    }
+    return enMemoria.hash;
+  }
+
+  private async borrarCodigoRecuperacion(correo: string): Promise<void> {
+    const clave = `recuperar:${correo}`;
+    this.codigosRecuperacion.delete(clave);
+    try {
+      await this.redis?.del(clave);
+    } catch {
+      // Sin Redis, la clave expira sola por TTL; no hay nada más que hacer.
+    }
   }
 
   private mensajePorEstado(estado: string): string {
